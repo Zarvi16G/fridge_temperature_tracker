@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Temperature Monitor | Dashboard</title>
+    <!-- Google Fonts -->
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+      :root {
+        --primary: #3b82f6;
+        --secondary: #64748b;
+        --bg-dark: #0f172a;
+        --card-bg: #1e293b;
+        --text-main: #f8fafc;
+        --text-dim: #94a3b8;
+        --accent: #8b5cf6;
+        --danger: #ef4444;
+        --success: #22c55e;
+      }
+
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family: "Inter", sans-serif;
+        background-color: var(--bg-dark);
+        color: var(--text-main);
+        min-height: 100vh;
+        padding: 2rem;
+      }
+
+      header {
+        margin-bottom: 2rem;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+
+      h1 {
+        font-weight: 700;
+        font-size: 2rem;
+        letter-spacing: -1px;
+      }
+      .subtitle {
+        color: var(--text-dim);
+        font-size: 0.9rem;
+      }
+
+      .dashboard-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+        gap: 1.5rem;
+        margin-bottom: 2rem;
+      }
+
+      .card {
+        background: var(--card-bg);
+        border-radius: 16px;
+        padding: 1.5rem;
+        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1),
+          0 2px 4px -1px rgba(0, 0, 0, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.05);
+      }
+
+      .card-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 1rem;
+      }
+
+      .card-title {
+        font-weight: 600;
+        font-size: 1.1rem;
+      }
+      .current-val {
+        font-size: 2.5rem;
+        font-weight: 700;
+      }
+      .unit {
+        font-size: 1rem;
+        color: var(--text-dim);
+        font-weight: 400;
+      }
+
+      .status-badge {
+        padding: 0.25rem 0.75rem;
+        border-radius: 9999px;
+        font-size: 0.75rem;
+        font-weight: 600;
+        background: rgba(34, 197, 94, 0.1);
+        color: var(--success);
+      }
+
+      .status-badge.warning {
+        background: rgba(239, 68, 68, 0.1);
+        color: var(--danger);
+      }
+
+      .chart-container {
+        position: relative;
+        height: 300px;
+        width: 100%;
+      }
+
+      .loading {
+        text-align: center;
+        padding: 2rem;
+        color: var(--text-dim);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>Temperature Monitor</h1>
+        <div class="subtitle">Live Sensor Data Dashboard</div>
+      </div>
+      <div>
+        <span id="last-updated" class="subtitle">Updated: Just now</span>
+      </div>
+    </header>
+
+    <div id="device-container" class="dashboard-grid">
+      <!-- Devices will be injected here -->
+      <div class="card loading">Loading devices...</div>
+    </div>
+
+    <script>
+      const API_BASE = "/api";
+
+      async function fetchDevices() {
+        try {
+          const response = await fetch(`${API_BASE}/devices/`);
+          const devices = await response.json();
+          renderDevices(devices);
+        } catch (error) {
+          console.error("Error fetching devices:", error);
+        }
+      }
+
+      async function fetchReadings(deviceId) {
+        try {
+          const response = await fetch(
+            `${API_BASE}/readings/?device_id=${deviceId}`
+          );
+          return await response.json();
+        } catch (error) {
+          console.error(
+            `Error fetching readings for device ${deviceId}:`,
+            error
+          );
+          return [];
+        }
+      }
+
+      async function renderDevices(devices) {
+        const container = document.getElementById("device-container");
+        container.innerHTML = ""; // Clear loading
+
+        for (const device of devices) {
+          const card = document.createElement("div");
+          card.className = "card";
+          card.innerHTML = `
+                    <div class="card-header">
+                        <div class="card-title">${device.name}</div>
+                        <div class="status-badge">Active</div>
+                    </div>
+                    <div>
+                        <span class="current-val" id="temp-${device.id}">--</span>
+                        <span class="unit">°C</span>
+                    </div>
+                    <div style="margin-top: 1rem;">
+                        <div class="chart-container">
+                            <canvas id="chart-${device.id}"></canvas>
+                        </div>
+                    </div>
+                `;
+          container.appendChild(card);
+
+          // Fetch and render data
+          const readings = await fetchReadings(device.id);
+          if (readings.length > 0) {
+            // Update current temp
+            document.getElementById(`temp-${device.id}`).textContent =
+              readings[0].temperature.toFixed(1);
+
+            // Render Chart
+            renderChart(device.id, readings);
+          }
+        }
+      }
+
+      function renderChart(deviceId, readings) {
+        const ctx = document
+          .getElementById(`chart-${deviceId}`)
+          .getContext("2d");
+
+        // Prepare data (reverse to show chronological info left-to-right)
+        const dataReversed = [...readings].reverse();
+        const labels = dataReversed.map((r) =>
+          new Date(r.timestamp).toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          })
+        );
+        const temps = dataReversed.map((r) => r.temperature);
+
+        // Gradient fill
+        const gradient = ctx.createLinearGradient(0, 0, 0, 300);
+        gradient.addColorStop(0, "rgba(59, 130, 246, 0.5)"); // Primary color with opacity
+        gradient.addColorStop(1, "rgba(59, 130, 246, 0.0)");
+
+        new Chart(ctx, {
+          type: "line",
+          data: {
+            labels: labels,
+            datasets: [
+              {
+                label: "Temperature (°C)",
+                data: temps,
+                borderColor: "#3b82f6",
+                backgroundColor: gradient,
+                borderWidth: 2,
+                tension: 0.4, // Smooth curve
+                fill: true,
+                pointRadius: 0,
+                pointHoverRadius: 4,
+              },
+            ],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              legend: { display: false },
+            },
+            scales: {
+              x: {
+                display: false,
+                grid: { display: false },
+              },
+              y: {
+                grid: { color: "rgba(255,255,255,0.05)" },
+                ticks: { color: "#94a3b8" },
+              },
+            },
+            interaction: {
+              intersect: false,
+              mode: "index",
+            },
+          },
+        });
+      }
+
+      // Init
+      fetchDevices();
+
+      // Auto-refresh every 30s
+      setInterval(fetchDevices, 30000);
+    </script>
+  </body>
+</html>
